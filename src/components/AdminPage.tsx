@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
-import { BarChart3, ImagePlus, LogOut, PackagePlus, Pencil, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { BarChart3, ImagePlus, LogOut, PackagePlus, Pencil, Save, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
 import { PRODUCT_CATEGORIES } from '@/data/products';
 import { formatSoles } from '@/lib/format';
 import { supabase } from '@/lib/supabase';
@@ -255,6 +255,8 @@ function AdminDashboard({ username, onSignOut }: { username: string; onSignOut: 
 
           <SalesCharts orders={filteredOrders} />
 
+          <AdminUsersSection />
+
           <section className="mt-12 rounded-3xl border border-linen-200 bg-white p-6 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-3xl">Productos</h2><p className="mt-1 text-sm text-ink-700">Agrega, edita o elimina piezas de tu catálogo.</p></div><button onClick={() => setEditing({ ...EMPTY_PRODUCT, id: 'producto-' + Date.now() })} className="inline-flex items-center gap-2 rounded-full bg-clay-500 px-5 py-3 text-sm font-semibold text-white hover:bg-clay-600"><PackagePlus className="h-4 w-4" /> Nuevo producto</button></div>
             {editing && <ProductEditor key={editing.id} product={editing} onChange={setEditing} onSave={(product, imageFile) => saveProduct(product, imageFile)} onCancel={() => setEditing(null)} />}
@@ -332,6 +334,126 @@ function SalesCharts({ orders }: { orders: OrderRow[] }) {
 }
 
 const CHART_COLORS = ['#b8634c', '#244238', '#d4a373', '#6f8d7a', '#8e5a4c', '#c48b4b', '#6b665c'];
+
+interface AdminUserRow {
+  user_id: string;
+  username: string;
+  created_at: string;
+}
+
+function AdminUsersSection() {
+  const [admins, setAdmins] = useState<AdminUserRow[]>([]);
+  const [newUsername, setNewUsername] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  async function loadAdmins() {
+    if (!supabase) return;
+    setLoading(true);
+    const { data, error: listError } = await supabase.rpc('list_admin_users');
+    if (listError) {
+      setError('No pudimos cargar la lista de administradoras.');
+    } else {
+      const rows = Array.isArray(data) ? (data as unknown[]) : [];
+      setAdmins(rows.map((row) => {
+        const value = row as Record<string, unknown>;
+        return {
+          user_id: String(value.user_id),
+          username: String(value.username),
+          created_at: String(value.created_at),
+        };
+      }));
+      setError('');
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    void loadAdmins();
+  }, []);
+
+  async function handleAdd(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) return;
+    setError('');
+    setMessage('');
+    const { data, error: addError } = await supabase.rpc('add_admin_user', { target_username: newUsername });
+    if (addError) {
+      setError(addError.message === 'Invalid username'
+        ? 'El nombre debe tener entre 3 y 40 caracteres (letras, números, punto, guion o guion bajo).'
+        : addError.message);
+      return;
+    }
+    setNewUsername('');
+    setMessage('Acceso concedido a ' + String(data) + '.');
+    await loadAdmins();
+  }
+
+  async function handleRemove(admin: AdminUserRow) {
+    if (!supabase || !window.confirm('¿Quieres quitar el acceso al panel de ' + admin.username + '?')) return;
+    setError('');
+    setMessage('');
+    const { error: removeError } = await supabase.rpc('remove_admin_user', { target_user_id: admin.user_id });
+    if (removeError) {
+      setError(removeError.message);
+      return;
+    }
+    setMessage('Acceso retirado a ' + admin.username + '.');
+    await loadAdmins();
+  }
+
+  return (
+    <section className="mt-12 rounded-3xl border border-linen-200 bg-white p-6 sm:p-8">
+      <div className="flex items-start gap-3">
+        <Users className="mt-1 h-6 w-6 flex-none text-clay-600" />
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-clay-600">Accesos</p>
+          <h2 className="mt-3 text-3xl">Administradoras</h2>
+          <p className="mt-2 text-sm leading-relaxed text-ink-700">Personas autorizadas a entrar al panel. Cada una debe crear primero su cuenta con "Registrar cuenta administradora" y luego la agregas aquí con su nombre de usuario.</p>
+        </div>
+      </div>
+
+      <form onSubmit={handleAdd} className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <input
+          value={newUsername}
+          onChange={(event) => setNewUsername(event.target.value)}
+          placeholder="Nombre de usuario (ej. rosa)"
+          required
+          className="w-full rounded-xl border border-linen-300 bg-white px-4 py-3 text-sm outline-none focus:border-clay-500 sm:max-w-xs"
+        />
+        <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-full bg-clay-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-clay-600">
+          <UserPlus className="h-4 w-4" /> Conceder acceso
+        </button>
+      </form>
+
+      {error && <p className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
+      {message && <p className="mt-4 rounded-xl bg-clay-50 p-4 text-sm text-clay-700">{message}</p>}
+
+      {loading ? (
+        <p className="mt-8 text-sm text-ink-700">Cargando administradoras...</p>
+      ) : (
+        <div className="mt-8 divide-y divide-linen-200">
+          {admins.map((admin) => (
+            <div key={admin.user_id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-semibold">{admin.username}</p>
+                <p className="text-sm text-ink-700">Con acceso desde {new Date(admin.created_at).toLocaleDateString('es-PE')}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRemove(admin)}
+                className="inline-flex items-center gap-2 self-start rounded-full border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 sm:self-auto"
+              >
+                <Trash2 className="h-4 w-4" /> Quitar acceso
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function ProductEditor({ product, onChange, onSave, onCancel }: { product: Product; onChange: (product: Product) => void; onSave: (product: Product, imageFile: File | null) => Promise<void>; onCancel: () => void }) {
   const [imageFile, setImageFile] = useState<File | null>(null);
